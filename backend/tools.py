@@ -62,7 +62,7 @@ def lookup_order(order_id: str) -> dict:
         }
     }
 
-
+# tool
 def check_inventory(item_id: str) -> dict:
     """
     Step 1.2: Inventory Inspection Action
@@ -104,7 +104,7 @@ def check_inventory(item_id: str) -> dict:
         }
     }
 
-
+# tool
 def process_refund(order_id: str, reason: str = "Exchange unavailable / customer request") -> dict:
     """
     Step 1.3: Refund Processing Action
@@ -169,7 +169,7 @@ def process_refund(order_id: str, reason: str = "Exchange unavailable / customer
         }
     }
 
-
+# tool
 def send_notification(customer_email: str, message: str) -> dict:
     """
     Step 1.4: Customer Notification Action

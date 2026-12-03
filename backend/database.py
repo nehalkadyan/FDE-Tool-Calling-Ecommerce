@@ -10,7 +10,7 @@ This module initializes a temporary SQLite database with mock data for:
 import sqlite3
 import os
 
-DB_FILE = "resolution_agent.db"
+DB_FILE = os.getenv("DB_PATH", "resolution_agent.db")
 
 def get_connection(db_path=DB_FILE):
     """Returns a SQLite database connection with row factory enabled."""

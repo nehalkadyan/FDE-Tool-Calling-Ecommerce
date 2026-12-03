@@ -11,6 +11,7 @@ import os
 import sys
 import json
 import re
+import time
 import urllib.request
 import urllib.error
 from typing import List, Dict, Any, Optional
@@ -30,8 +31,9 @@ class ResolutionAgent:
     and executes conditional exchange/refund reasoning.
     """
 
-    def __init__(self, api_key: Optional[str] = None, verbose: bool = True):
+    def __init__(self, api_key: Optional[str] = None, verbose: bool = True, model: Optional[str] = None):
         self.api_key = api_key or os.getenv("OPENAI_API_KEY")
+        self.model = model or os.getenv("OPENAI_MODEL", "gpt-4o-mini")
         self.verbose = verbose
         self.dispatcher = SafeToolDispatcher()
         # Conversation history maintains full state of user, assistant, and tool messages
@@ -39,10 +41,10 @@ class ResolutionAgent:
 
         # System prompt establishing agent identity, policies, and behavior
         self.system_prompt = (
-            "You are an autonomous customer resolution specialist for an e-commerce platform. "
-            "When a customer reports an issue or requests an exchange/return:\n"
+            "You are an autonomous e-commerce customer resolution specialist.\n"
+            "Rules \n"
             "1. Read order records using lookup_order.\n"
-            "2. If the order is not found, politely explain and ask the customer to verify the order ID.\n"
+            "2. if order is eligible, call check inventory, ask to verify\n"
             "3. If found and eligible for exchange, inspect real-time warehouse inventory using check_inventory.\n"
             "4. Conditional Branching:\n"
             "   - If replacement stock > 0: Inform customer the item is available and prompt: 'The item is available to be exchanged. Do you want to exchange?'\n"
@@ -86,25 +88,37 @@ class ResolutionAgent:
             formatted_messages.append(msg)
 
         payload = {
-            "model": "gpt-4o-mini",
+            "model": self.model,
             "messages": formatted_messages,
             "tools": TOOLS_SCHEMA,
             "tool_choice": "auto",
             "temperature": 0.0
         }
 
-        try:
-            req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers)
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
-                choice = data["choices"][0]["message"]
-                return {
-                    "content": choice.get("content"),
-                    "tool_calls": choice.get("tool_calls")
-                }
-        except Exception as e:
-            self._log(f"[Warning] OpenAI API call failed ({e}). Falling back to built-in ReAct engine.")
-            return self._call_builtin_react_engine(messages)
+        max_retries = 2
+        for attempt in range(max_retries + 1):
+            try:
+                req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers)
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                    choice = data["choices"][0]["message"]
+                    return {
+                        "content": choice.get("content"),
+                        "tool_calls": choice.get("tool_calls")
+                    }
+            except urllib.error.HTTPError as http_err:
+                is_transient = http_err.code in (429, 500, 502, 503, 504)
+                if is_transient and attempt < max_retries:
+                    time.sleep(0.5 * (2 ** attempt))
+                    continue
+                self._log(f"[Warning] OpenAI HTTP error ({http_err.code}). Falling back to built-in ReAct engine.")
+                return self._call_builtin_react_engine(messages)
+            except Exception as e:
+                if attempt < max_retries:
+                    time.sleep(0.5 * (2 ** attempt))
+                    continue
+                self._log(f"[Warning] OpenAI API call failed ({e}). Falling back to built-in ReAct engine.")
+                return self._call_builtin_react_engine(messages)
 
     def _call_builtin_react_engine(self, messages: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
@@ -112,34 +126,59 @@ class ResolutionAgent:
         Inspects conversation state, previous tool executions, and user intents
         to decide the next step (Thought -> Tool Call OR Final Answer).
         """
-        # 1. Identify last user message and active order ID
+        # 1. Identify last user message and active order ID (ONLY from user messages!)
         last_user_message = ""
         for m in reversed(messages):
             if m.get("role") == "user":
                 last_user_message = m.get("content", "")
                 break
 
-        # Search for order ID in the user's message or existing history
-        order_match = re.search(r"ORD-\d+", last_user_message, re.IGNORECASE)
-        order_id = order_match.group(0).upper() if order_match else None
+        # Search for order ID in the latest user message first, then earlier USER messages
+        order_match = re.search(r"ORD[-\s]?(\d+)", last_user_message, re.IGNORECASE)
+        order_id = f"ORD-{order_match.group(1)}" if order_match else None
 
-        # If not in latest user message, look back in conversation history
         if not order_id:
             for m in reversed(messages):
+                if m.get("role") != "user":
+                    continue
                 text_content = str(m.get("content", ""))
-                match = re.search(r"ORD-\d+", text_content, re.IGNORECASE)
+                match = re.search(r"ORD[-\s]?(\d+)", text_content, re.IGNORECASE)
                 if match:
-                    order_id = match.group(0).upper()
+                    order_id = f"ORD-{match.group(1)}"
                     break
 
-        # 2. Inspect state: what tools have been executed so far?
+        # 2. Inspect state: what tools have been executed FOR THIS order_id?
+        # Slice history starting from the first user message that mentioned this order_id
+        # so switching orders (e.g., ORD-9999 -> ORD-1001, or ORD-1001 -> ORD-1002)
+        # starts a clean lookup without stale tool results.
+        order_start_idx = 0
+        if order_id:
+            for idx, m in enumerate(messages):
+                if m.get("role") == "user" and re.search(rf"\b{re.escape(order_id)}\b", str(m.get("content", "")), re.IGNORECASE):
+                    order_start_idx = idx
+                    # Keep scanning? No, take the latest user message that introduced/switched to this order_id
+                    # if a different order_id was active earlier.
+
+            # Find the last time a *different* order_id was mentioned by the user, and start after it
+            last_other_idx = -1
+            for idx, m in enumerate(messages):
+                if m.get("role") == "user":
+                    other_matches = re.findall(r"ORD-\d+", str(m.get("content", "")), re.IGNORECASE)
+                    if any(om.upper() != order_id for om in other_matches):
+                        last_other_idx = idx
+            if last_other_idx >= 0:
+                for idx in range(last_other_idx + 1, len(messages)):
+                    if messages[idx].get("role") == "user" and re.search(rf"\b{re.escape(order_id)}\b", str(messages[idx].get("content", "")), re.IGNORECASE):
+                        order_start_idx = idx
+                        break
+
         executed_tools = {}
         order_lookup_result = None
         inventory_result = None
         refund_result = None
         notification_sent = False
 
-        for m in messages:
+        for m in messages[order_start_idx:]:
             if m.get("role") == "tool":
                 tool_name = m.get("name")
                 try:
@@ -198,10 +237,21 @@ class ResolutionAgent:
         # State Priority 1: Refund Has Been Executed -> Notify & Summarize
         # ----------------------------------------------------------------------
         if refund_result:
+            if refund_result.get("status") == "error":
+                err_msg = refund_result.get(
+                    "message",
+                    f"Unable to process refund for order {order_id}.",
+                )
+                return {
+                    "content": f"I checked order {order_id}, and {err_msg}",
+                    "tool_calls": None,
+                }
+
+            ref_data = refund_result.get("data", {})
+            refund_id = ref_data.get("refund_id", "REF-UNKNOWN")
+            amount = ref_data.get("amount") or 0.0
+
             if not notification_sent:
-                ref_data = refund_result.get("data", {})
-                refund_id = ref_data.get("refund_id", "REF-UNKNOWN")
-                amount = ref_data.get("amount", 0.0)
                 notify_body = (
                     f"Your order {order_id} has been resolved. A refund of ${amount:.2f} has been processed "
                     f"to your original payment method under transaction reference {refund_id}."
@@ -221,10 +271,7 @@ class ResolutionAgent:
                     }]
                 }
             else:
-                ref_data = refund_result.get("data", {})
-                refund_id = ref_data.get("refund_id")
-                amount = ref_data.get("amount")
-                reason = ref_data.get("reason")
+                reason = ref_data.get("reason", "Customer resolution")
                 return {
                     "content": (
                         f"Resolution Summary for Order {order_id}:\n"
@@ -247,6 +294,12 @@ class ResolutionAgent:
 
         # Check if exchange notification has already been dispatched
         if notification_sent and not refund_result:
+            # If user is just saying thanks/ok/hi on a follow-up turn after resolution
+            if re.search(r"\b(thanks|thank you|ok|okay|bye|hi|hello|cool|great)\b", clean_user_input) and not re.search(r"ORD[-\s]?\d+", clean_user_input, re.IGNORECASE):
+                return {
+                    "content": f"You're welcome! Your exchange for order {order_id} is already complete. Share another Order ID anytime if you need more help.",
+                    "tool_calls": None
+                }
             return {
                 "content": (
                     f"Great! Your exchange for '{item_name}' under order {order_id} is fully confirmed. "
@@ -311,6 +364,13 @@ class ResolutionAgent:
                             "arguments": json.dumps({"item_id": item_id})
                         }
                     }]
+                }
+
+            if inventory_result and inventory_result.get("status") == "error":
+                err_msg = inventory_result.get("message", f"Could not check inventory for {item_id}.")
+                return {
+                    "content": f"I verified order {order_id}, but {err_msg} Please contact support for manual assistance.",
+                    "tool_calls": None
                 }
 
             stock_count = inventory_result.get("data", {}).get("stock_count", 0)
