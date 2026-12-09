@@ -58,7 +58,7 @@ jobs:
       # - run: npm test
 
       # npm run build - creates a dist folder (compressed frontend code)
-      - run: npm run build -- --base=${{github.event.repository.name }}/
+      - run: npm run build -- --base=/${{ github.event.repository.name }}/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
@@ -68,15 +68,17 @@ jobs:
 
   deploy-pages:
     needs: [backend-ci, frontend-ci]
-    runs-on : ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
 
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page.url }}
+      url: ${{ steps.deployment.outputs.page_url }}
 
     steps:
       - id: deployment
         uses: actions/deploy-pages@v4
+
 
     
 
