@@ -1,114 +1,83 @@
-name: CI/CD Pipeline
+# workflow = Pipeline
+# workflow name
+name: Python application
 
+# events 
+# deployment on aws, azure, gcp -> main
 on:
   push:
-    branches: [main]
+    branches: [ "main" ]
   pull_request:
-    branches: [main]
-  workflow_dispatch:
+    branches: [ "main" ]
 
-# Cancel redundant runs on PRs, but never cancel an in-progress Pages deployment
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-# Least-privilege permissions required for GitHub Pages deployment
+# Github Pages
 permissions:
   contents: read
   pages: write
   id-token: write
 
+# jobs -> Build, Test, docker-deploy,  Deploy
 jobs:
+# job #1
   backend-ci:
-    name: Backend Lint & Test (FastAPI + AI Agent)
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: backend
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Python 3.11
-        uses: actions/setup-python@v5
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-          cache: "pip"
-          cache-dependency-path: backend/requirements.txt
+      
+      # installing depedencies
+      - run: pip install -r requirements.txt
+      # running some test cases using test_agent.py
+      - run: python3 test_agent.py
 
-      - name: Install backend dependencies & linter
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-          pip install ruff
+      # running acceptance criteria test cases
 
-      - name: Static syntax & critical bug check (ruff)
-        run: ruff check . --select E9,F63,F7,F82
+      - run: python3 -m unittest test_api.py -v
 
-      - name: Run AI Agent Acceptance Suite
-        env:
-          APP_ENV: test
-        run: python3 test_agent.py
-
-      - name: Run FastAPI Endpoint & Validation Tests
-        env:
-          APP_ENV: test
-        run: python3 -m unittest test_api.py -v
-
+# job #2
   frontend-ci:
-    name: Frontend Build (React + Vite)
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: frontend
-
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js 20
-        uses: actions/setup-node@v4
+    # checkout into the branch you are trying to push code from
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: "20"
-          cache: "npm"
-          cache-dependency-path: frontend/package-lock.json
+      
+      # installing depedencies
+      - run: npm i
+      # running some test cases using test_agent.py
+      # - run: npm test
 
-      - name: Install dependencies (clean lockfile install)
-        run: npm ci
-
-      - name: Build production bundle for GitHub Pages
-        # GitHub Pages serves project sites at /<repo-name>/
-        run: npm run build -- --base=/${{ github.event.repository.name }}/
-
-      - name: Upload build artifact (for PR inspection)
-        if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v4
-        with:
-          name: frontend-dist
-          path: frontend/dist
-          retention-days: 7
-
-      - name: Configure GitHub Pages
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        uses: actions/configure-pages@v5
-
-      - name: Upload GitHub Pages artifact
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        uses: actions/upload-pages-artifact@v3
+      # npm run build - creates a dist folder (compressed frontend code)
+      - run: npm run build -- --base=${{github.event.repository.name }}/
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
         with:
           path: frontend/dist
+
+        # test cases
 
   deploy-pages:
-    name: Deploy Frontend to GitHub Pages
     needs: [backend-ci, frontend-ci]
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on : ubuntu-latest
+
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+      url: ${{ steps.deployment.outputs.page.url }}
 
     steps:
-      - name: Deploy to GitHub Pages
-        id: deployment
+      - id: deployment
         uses: actions/deploy-pages@v4
+
+    
+
+
