@@ -24,7 +24,7 @@ export default function App() {
   const [messages, setMessages] = useState([
     {
       role: "assistant",
-      text: "Hi! I'm your E-Commerce Resolution Assistant. Tell me your Order ID or select one above and describe what happened.",
+      text: "Hi! I'm your E-Commerce Resolution Assistant. Tell me your Order ID (e.g. ORD-1002) or select one above and describe what happened.",
       toolsUsed: [],
       data: null,
       suggestedActions: [],
