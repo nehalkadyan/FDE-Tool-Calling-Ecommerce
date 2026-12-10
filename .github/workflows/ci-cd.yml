@@ -96,6 +96,7 @@ jobs:
           docker build -t ${{ secrets.DOCKER_USERNAME }}/ecom-backend:latest ./backend
           docker build -t ${{ secrets.DOCKER_USERNAME }}/ecom-frontend:latest ./frontend
 
+      - name: Push Docker images
         run: |
           docker push ${{ secrets.DOCKER_USERNAME }}/ecom-backend:latest
           docker push ${{ secrets.DOCKER_USERNAME }}/ecom-frontend:latest
