@@ -67,18 +67,18 @@ jobs:
         # test cases
 
 # only to deploy my frontend on github pages
-  # deploy-pages:
-  #   needs: [backend-ci, frontend-ci]
-  #   if: github.ref == 'refs/heads/main'
-  #   runs-on: ubuntu-latest
+  deploy-pages:
+    needs: [backend-ci, frontend-ci]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
 
-  #   environment:
-  #     name: github-pages
-  #     url: ${{ steps.deployment.outputs.page_url }}
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
 
-  #   steps:
-  #     - id: deployment
-  #       uses: actions/deploy-pages@v4
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
 
   # Build and push Docker images to Docker Hub
   build-and-push:
@@ -96,6 +96,7 @@ jobs:
           docker build -t ${{ secrets.DOCKER_USERNAME }}/ecom-backend:latest ./backend
           docker build -t ${{ secrets.DOCKER_USERNAME }}/ecom-frontend:latest ./frontend
 
+      - name: Push Docker images
         run: |
           docker push ${{ secrets.DOCKER_USERNAME }}/ecom-backend:latest
           docker push ${{ secrets.DOCKER_USERNAME }}/ecom-frontend:latest
