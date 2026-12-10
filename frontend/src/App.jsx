@@ -118,7 +118,7 @@ export default function App() {
     <div className="app-shell">
       <header className="header">
         <div>
-          <h1>FDE AI Tool Call - Dummy Agent</h1>
+          <h1>FDE Deployment Session - AWS</h1>
           <p>Session: {sessionId.slice(0, 8)} • Powered by ResolutionAgent</p>
         </div>
         <button className="reset-btn" onClick={handleReset} disabled={isLoading}>
